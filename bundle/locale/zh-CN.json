@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Pocket Tools · C++ 本地工具集",
+    "description": "三个本地 C++ MCP 服务：全文检索、二进制分析、文本转换。全部在本机运行，数据不上传。",
+    "detail": "docs/DETAIL.md"
+  }
+}
