@@ -1,0 +1,26 @@
+# Pocket Tools —— 三个本地 C++ MCP 服务（stdio）
+# 每个服务由 dsh-mcp-client 以 stdio 方式启动本地 exe。
+# failOnStartupError: false —— 某个 exe 未编译时不影响 DSH 启动。
+- insert:
+    - id: pocket-search-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: pocket-search
+        transport: stdio
+        command: 'C:\Users\Administrator\Documents\deepseek-harness\default-workspace\dsh-cpp-tools\pocket-search.exe'
+        args: ['--index-file', 'C:\Users\Administrator\Documents\deepseek-harness\default-workspace\dsh-cpp-tools\search-index.json']
+        failOnStartupError: false
+    - id: pocket-binaria-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: pocket-binaria
+        transport: stdio
+        command: 'C:\Users\Administrator\Documents\deepseek-harness\default-workspace\dsh-cpp-tools\pocket-binaria.exe'
+        failOnStartupError: false
+    - id: pocket-convert-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: pocket-convert
+        transport: stdio
+        command: 'C:\Users\Administrator\Documents\deepseek-harness\default-workspace\dsh-cpp-tools\pocket-convert.exe'
+        failOnStartupError: false
