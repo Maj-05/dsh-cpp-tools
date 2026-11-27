@@ -1,0 +1,8 @@
+# 编译产物与运行时 DLL（本地构建生成）
+*.exe
+*.dll
+*.o
+*.obj
+search-index.json
+_smoke_*.txt
+err.txt
