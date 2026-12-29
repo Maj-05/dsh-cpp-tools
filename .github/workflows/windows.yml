@@ -22,6 +22,8 @@ jobs:
         run: node tests/windows-bundle.cjs
       - name: Search refresh and recovery over stdio
         run: python tests/search.py ./pocket-search.exe
+      - name: Convert text and tables over stdio
+        run: python tests/convert.py ./pocket-convert.exe
   ubuntu:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -31,3 +33,5 @@ jobs:
           persist-credentials: false
       - run: g++ -std=c++20 -Icommon/include common/src/*.cpp apps/search/main.cpp -o pocket-search
       - run: python3 tests/search.py ./pocket-search
+      - run: g++ -std=c++20 -Icommon/include common/src/*.cpp apps/convert/main.cpp -o pocket-convert
+      - run: python3 tests/convert.py ./pocket-convert

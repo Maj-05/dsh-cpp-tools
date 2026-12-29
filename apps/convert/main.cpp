@@ -185,7 +185,7 @@ Json tool_extract_lines(const Json& args) {
       }
       if (!hit) continue;
       if (maxResults > 0 && count >= maxResults) break;
-      if (!out.empty()) out += '\n';
+      if (count > 0) out += '\n';
       out += line;
       ++count;
     }
@@ -237,10 +237,17 @@ std::string cell_text(const Json& v) {
 std::string escape_cell(std::string s) {
   std::string out;
   out.reserve(s.size() + 8);
-  for (char c : s) {
-    if (c == '|') out += "\\|";
-    else if (c == '\n') out += "<br>";
-    else if (c == '\r') continue;
+  for (size_t i = 0; i < s.size(); ++i) {
+    char c = s[i];
+    if (c == '\\' || c == '|') {
+      out += '\\';
+      out += c;
+    } else if (c == '\r' || c == '\n') {
+      if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') ++i;
+      out += "<br>";
+    } else if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
     else out += c;
   }
   return out;
@@ -270,6 +277,8 @@ Json tool_format_table(const Json& args) {
         if (seen.insert(kv.first).second) headers.push_back(kv.first);
       }
     }
+
+    if (headers.empty()) return tool_result_text("No columns to display");
 
     std::string md = "| ";
     for (size_t i = 0; i < headers.size(); ++i) {
