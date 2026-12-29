@@ -2,6 +2,10 @@
 # 使用 winget 安装的 MinGW-W64 (GCC 16.2)
 $ErrorActionPreference = 'Stop'
 $g = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT.LLVM_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin\g++.exe'
+if (-not (Test-Path -LiteralPath $g -PathType Leaf)) {
+  $g = (Get-Command g++.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+}
+& $g --version
 $root = $PSScriptRoot
 $inc = Join-Path $root 'common\include'
 $common = @(

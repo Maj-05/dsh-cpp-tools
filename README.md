@@ -31,7 +31,7 @@ winget install --id BrechtSanders.WinLibs.POSIX.UCRT.LLVM --exact
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-构建脚本会编译三个 exe，并把运行时 DLL 复制到同目录。
+构建脚本优先使用上述 WinGet 安装目录中的编译器，找不到时使用 PATH 中的 `g++.exe`。脚本会编译三个 exe，并把运行时 DLL 复制到同目录。
 
 ## 接入 DSH
 
