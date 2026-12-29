@@ -1,20 +1,22 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "工具 O'Brien "));
+const tmp = fs.mkdtempSync(path.join(root, "工具 O'Brien "));
 const names = ['pocket-search', 'pocket-binaria', 'pocket-convert'];
 const read = file => fs.readFileSync(path.join(tmp, file), 'utf8');
 const generate = () => spawnSync(process.execPath, ['.\\generate-bundle.cjs', '.'],
   { cwd: tmp, encoding: 'utf8', timeout: 15000 });
 
+const assets = ['package.json', 'docs/DETAIL.md', 'icon.svg', 'locale/zh-CN.json'];
 try {
-  for (const file of ['bundle', 'generate-bundle.cjs', ...names.map(n => n + '.exe'),
+  for (const file of [...assets.map(f => 'bundle/' + f), 'bundle/cordis.patch.yml', 'generate-bundle.cjs', ...names.map(n => n + '.exe'),
     ...fs.readdirSync(root).filter(f => f.endsWith('.dll'))]) {
-    fs.cpSync(path.join(root, file), path.join(tmp, file), { recursive: true });
+    const dest = path.join(tmp, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(root, file), dest);
   }
   const template = read('bundle/cordis.patch.yml');
   const result = generate();
@@ -25,7 +27,7 @@ try {
   assert.equal(read(patch), expected);
   assert.ok(expected.includes("args: ['--index-file', '" +
     path.join(tmp, 'search-index.json').replaceAll("'", "''") + "']"));
-  for (const file of ['package.json', 'docs/DETAIL.md', 'icon.svg', 'locale/zh-CN.json']) {
+  for (const file of assets) {
     assert.equal(read('bundle.local/' + file), read('bundle/' + file));
   }
 
