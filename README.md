@@ -9,7 +9,7 @@ dsh-cpp-tools/
 │   ├── search/         本地全文检索（倒排索引 + 中文 2-gram）
 │   ├── binaria/        二进制分析（魔数识别、字符串提取、字节对比）
 │   └── convert/        文本转换（命名风格、行过滤、统计、表格）
-├── bundle/             DSH MCP bundle（安装后工具自动可用）
+├── bundle/             DSH MCP bundle模板（不可直接安装）
 ├── build.ps1           统一构建脚本
 └── *.exe               编译产物（含运行时 DLL）
 ```
@@ -35,9 +35,21 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 接入 DSH
 
-`bundle/` 是一个标准 MCP bundle。通过 DSH 的 **插件 → 添加插件** 选择 `bundle/` 目录安装。安装后三个服务的工具会以 `mcp__pocket-search__*`、`mcp__pocket-binaria__*`、`mcp__pocket-convert__*` 的形式出现。
+**不要直接安装 `bundle/`**。模板含占位符。使用 Node.js 18 或更新版本，无需 npm 安装依赖。在项目根目录构建后运行：
 
-> bundle 里的路径是本机绝对路径；换机器需修改 `bundle/cordis.patch.yml` 中的 `command` 路径。
+```powershell
+node .\generate-bundle.cjs .
+```
+
+第一个参数必填，指向三个 exe 和运行时 DLL 所在目录。第二个参数可指定已有、可写的索引目录，默认与 exe 同目录。例如：
+
+```powershell
+node .\generate-bundle.cjs "D:\本地工具\O'Brien Tools" "D:\搜索 索引"
+```
+
+在 DSH 的 **插件 → 添加插件** 中选择生成的 `bundle.local/`。服务通过绝对路径使用原目录里的程序和 `search-index.json`，请保留这些目录。生成器检查三个 exe 和索引路径，不启动服务，也不创建或改写索引。路径不能含控制字符或 `${`。
+
+`bundle.local/` 含本机路径，已由 Git 忽略，请勿上传或分享。已有同名目录或文件时生成器会停止。换机或移动程序后，先备份并移走旧副本，再重新生成并安装。
 
 ## 技术说明
 
