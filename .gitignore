@@ -6,3 +6,4 @@
 search-index.json
 _smoke_*.txt
 err.txt
+/bundle.local/

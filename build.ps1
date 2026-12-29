@@ -1,7 +1,7 @@
 # Pocket Tools 统一构建脚本
 # 使用 winget 安装的 MinGW-W64 (GCC 16.2)
 $ErrorActionPreference = 'Stop'
-$g = 'C:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT.LLVM_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin\g++.exe'
+$g = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT.LLVM_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin\g++.exe'
 $root = $PSScriptRoot
 $inc = Join-Path $root 'common\include'
 $common = @(
