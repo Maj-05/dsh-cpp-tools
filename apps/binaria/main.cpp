@@ -3,10 +3,11 @@
 //   inspect_file  —— 读取文件，返回大小、前 16 字节 hex、魔数识别的文件类型与 ASCII 字符串抽样；
 //   find_strings  —— 提取文件中的连续可打印 ASCII 字符串，按子串过滤并返回偏移与文本；
 //   compare_files —— 逐字节比较两个文件，返回大小、首个不同偏移与不同字节数。
-// 所有文件均以二进制方式读入 std::vector<unsigned char>，对任意二进制内容安全。
+// 文件比较按块读取，仅读取扫描窗口内的数据。
 #include "cpptools.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <fstream>
 #include <iterator>
@@ -54,7 +55,7 @@ double arg_num(const Json& args, std::initializer_list<const char*> names, doubl
 
 size_t to_size(double v, size_t lo, size_t hi, size_t def) {
   if (v != v || v < 0) return def; // NaN / 负数
-  if (v > static_cast<double>(std::numeric_limits<size_t>::max())) return hi;
+  if (v >= static_cast<double>(std::numeric_limits<size_t>::max())) return hi;
   size_t n = static_cast<size_t>(v);
   return std::clamp(n, lo, hi);
 }
@@ -158,6 +159,11 @@ Json tool_find_strings(const Json& args) {
     const std::string path = arg_str(args, {"path", "file", "filePath"});
     const std::string substring = arg_str(args, {"substring", "needle", "query"});
     const size_t maxResults = to_size(arg_num(args, {"maxResults", "limit"}, 100), 0, 100000, 100);
+    if (maxResults == 0) {
+      if (!std::filesystem::is_regular_file(path) || !std::ifstream(path, std::ios::binary))
+        return tool_result_text("Error: cannot open file", true);
+      return tool_result_text("[]");
+    }
     const std::vector<unsigned char> data = read_bytes(path);
 
     std::vector<AsciiString> matched;
@@ -185,34 +191,48 @@ Json tool_compare_files(const Json& args) {
     const size_t maxBytes = to_size(arg_num(args, {"maxBytes", "limit"}, 1048576.0),
                                     0, std::numeric_limits<size_t>::max(), 1048576);
 
-    const std::vector<unsigned char> a = read_bytes(pathA);
-    const std::vector<unsigned char> b = read_bytes(pathB);
-
-    // 扫描窗口覆盖两个文件中较长的那个，但不超过 maxBytes；
-    // 超出较短文件长度的字节视为差异。
-    const size_t scanLen = std::min(std::max(a.size(), b.size()), maxBytes);
-    size_t firstDiff = std::numeric_limits<size_t>::max();
-    size_t diffBytes = 0;
-    for (size_t i = 0; i < scanLen; ++i) {
-      const bool inA = i < a.size();
-      const bool inB = i < b.size();
-      if (!inA || !inB || a[i] != b[i]) {
-        if (firstDiff == std::numeric_limits<size_t>::max()) firstDiff = i;
+    namespace fs = std::filesystem;
+    if (!fs::is_regular_file(pathA) || !fs::is_regular_file(pathB))
+      return tool_result_text("Error: expected two regular files", true);
+    std::ifstream a(pathA, std::ios::binary), b(pathB, std::ios::binary);
+    if (!a || !b) return tool_result_text("Error: cannot open files", true);
+    const auto sizeA = fs::file_size(pathA), sizeB = fs::file_size(pathB);
+    const auto longest = std::max(sizeA, sizeB);
+    const auto scanLen = std::min<uintmax_t>(longest, maxBytes);
+    const auto shared = std::min({sizeA, sizeB, scanLen});
+    std::array<char, 65536> left, right;
+    uintmax_t firstDiff = scanLen, diffBytes = 0;
+    for (uintmax_t pos = 0; pos < shared;) {
+      const size_t n = std::min<uintmax_t>(left.size(), shared - pos);
+      if (!a.read(left.data(), n) || !b.read(right.data(), n))
+        return tool_result_text("Error: incomplete file read", true);
+      for (size_t i = 0; i < n; ++i) {
+        if (left[i] == right[i]) continue;
+        if (!diffBytes) firstDiff = pos + i;
         ++diffBytes;
       }
+      pos += n;
     }
+    // Unpaired offsets inside the window differ by length alone.
+    if (shared < scanLen) {
+      if (!diffBytes) firstDiff = shared;
+      diffBytes += scanLen - shared;
+    }
+    if (fs::file_size(pathA) != sizeA || fs::file_size(pathB) != sizeB)
+      return tool_result_text("Error: file size changed during comparison", true);
 
-    Json out = Json::object();
-    out.set("sizeA", Json::number(static_cast<double>(a.size())));
-    out.set("sizeB", Json::number(static_cast<double>(b.size())));
-    out.set("firstDiffOffset", Json::number(firstDiff == std::numeric_limits<size_t>::max()
-                                                ? -1.0 : static_cast<double>(firstDiff)));
-    out.set("diffBytes", Json::number(static_cast<double>(diffBytes)));
-    out.set("scannedBytes", Json::number(static_cast<double>(scanLen)));
-    out.set("identical", Json::boolean(diffBytes == 0 && a.size() == b.size()));
-    return tool_result_text(out.dump());
-  } catch (const std::exception& e) {
-    return tool_result_text(std::string("Error: ") + e.what(), true);
+    const bool complete = scanLen == longest;
+    // Json::number uses six significant digits. Keep byte counts exact.
+    return tool_result_text(
+        "{\"sizeA\":" + std::to_string(sizeA) +
+        ",\"sizeB\":" + std::to_string(sizeB) +
+        ",\"firstDiffOffset\":" + (diffBytes ? std::to_string(firstDiff) : "-1") +
+        ",\"diffBytes\":" + std::to_string(diffBytes) +
+        ",\"scannedBytes\":" + std::to_string(scanLen) +
+        ",\"complete\":" + (complete ? "true" : "false") +
+        ",\"identical\":" + (complete && !diffBytes ? "true" : "false") + "}");
+  } catch (const std::exception&) {
+    return tool_result_text("Error: cannot read files for comparison", true);
   } catch (...) {
     return tool_result_text("Error: unknown exception", true);
   }
@@ -261,10 +281,10 @@ int main(int, char**) {
      schema_object(
        {{"path", str_prop("Path of the file to scan.")},
         {"substring", str_prop("Only return strings containing this substring.")},
-        {"maxResults", num_prop("Maximum number of matches, default 100.")}},
+        {"maxResults", num_prop("Maximum number of matches, default 100. Zero returns no matches.")}},
        {"path", "substring"})},
     {"compare_files",
-     "Compare two files byte by byte; returns sizes, first differing offset and number of differing bytes.",
+     "Compare up to maxBytes. Differences refer to scannedBytes only. identical is true only for a complete match. Check complete before interpreting a matching prefix.",
      schema_object(
        {{"pathA", str_prop("Path of the first file.")},
         {"pathB", str_prop("Path of the second file.")},
