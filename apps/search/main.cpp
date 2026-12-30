@@ -1,5 +1,5 @@
 // Pocket Search —— 本地倒排索引 MCP 服务。
-// 工具：index_dir（建/更新索引）、search（检索）、stats（索引状态）。
+// 工具：index_dir（建/更新索引）、forget_dir（移除目录记录）、search（检索）、stats（索引状态）。
 // 中文使用 2-gram，英文/数字按词切分；索引持久化到 JSON 文件。
 #include "cpptools.h"
 #include <filesystem>
@@ -241,6 +241,17 @@ static std::string serialize(const Snapshot& next) {
   return root.dump();
 }
 
+static void retain_postings(Snapshot& next) {
+  for (auto& [term, list] : current.index)
+    for (auto& post : list)
+      if (next.docs.contains(post.docId)) next.index[term].push_back(post);
+}
+
+static void commit_snapshot(Snapshot&& next) {
+  if (!indexFile.empty()) persist(serialize(next));
+  current = std::move(next);
+}
+
 static Json refresh(const Json& args) {
   auto dir = args.at("dir").as_string();
   if (dir.empty() || dir.find('\0') != std::string::npos)
@@ -265,9 +276,7 @@ static Json refresh(const Json& args) {
     auto rel = path.lexically_normal().lexically_relative(root);
     if (rel.empty() || *rel.begin() == ".." || !selected(path)) next.docs.emplace(id, doc);
   }
-  for (auto& [term, list] : current.index)
-    for (auto& post : list)
-      if (next.docs.contains(post.docId)) next.index[term].push_back(post);
+  retain_postings(next);
 
   size_t count = 0, skipped = 0;
   auto target = indexFile.empty() ? fs::path{} : fs::weakly_canonical(fs::absolute(from_utf8(indexFile)));
@@ -288,8 +297,7 @@ static Json refresh(const Json& args) {
     add_document(next, id, id, text);
     ++count;
   }
-  if (!indexFile.empty()) persist(serialize(next));
-  current = std::move(next);
+  commit_snapshot(std::move(next));
   std::string msg = "Indexed " + std::to_string(count) + " files, skipped " + std::to_string(skipped) +
                     ". Total docs: " + std::to_string(current.docs.size()) +
                     ", tokens: " + std::to_string(current.index.size());
@@ -300,6 +308,48 @@ static Json tool_index(const Json& args) {
   if (damaged) return tool_result_text("Invalid or unreadable index. Use a new index file.", true);
   try { return refresh(args); }
   catch (...) { return tool_result_text("Refresh failed. Check directory, UTF-8 files and index permissions. Index unchanged.", true); }
+}
+
+static Json tool_forget(const Json& args) {
+  if (damaged) return tool_result_text("Invalid or unreadable index", true);
+  try {
+    const auto dir = args.at("dir").as_string();
+    if (args.obj.size() != 1 || dir.empty() || dir.find('\0') != std::string::npos || !valid_utf8(dir))
+      return tool_result_text("Specify only dir, an absolute directory path", true);
+
+    // Never resolve links or inspect source files, even for a missing directory.
+    auto root = from_utf8(dir);
+    if (!root.is_absolute() || std::find(root.begin(), root.end(), fs::path("..")) != root.end())
+      return tool_result_text("Use an absolute path without parent traversal", true);
+    root = root.lexically_normal();
+    if (!root.has_filename()) root = root.parent_path();
+    if (root == root.root_path())
+      return tool_result_text("Cannot forget a filesystem root", true);
+#ifdef _WIN32
+    if (root.root_name().native().starts_with(L"\\\\") && root.parent_path() == root.root_path())
+      return tool_result_text("Cannot forget a share root", true);
+#endif
+
+    Snapshot next;
+    for (const auto& [id, doc] : current.docs) {
+      const auto path = from_utf8(id);
+      if (!path.is_absolute())
+        return tool_result_text("Relative legacy paths: use a new index file", true);
+      const auto rel = path.lexically_normal().lexically_relative(root);
+      if (rel.empty() || rel == "." || *rel.begin() == "..") next.docs.emplace(id, doc);
+    }
+    const auto removed = current.docs.size() - next.docs.size();
+    if (removed) {
+      retain_postings(next);
+      commit_snapshot(std::move(next));
+    } else if (!indexFile.empty()) {
+      check(disk_index() == saved);
+    }
+    return tool_result_text("Removed " + std::to_string(removed) + " indexed documents. Total docs: " +
+                            std::to_string(current.docs.size()));
+  } catch (...) {
+    return tool_result_text("Cannot forget directory. Check path and index state.", true);
+  }
 }
 
 static Json tool_search(const Json& args) {
@@ -374,6 +424,14 @@ int main(int argc, char** argv) {
       props.set("dir", schema_str()); props.set("exts", schema_str()); props.set("maxFileKB", []{Json j=schema_str();j.set("type",Json::string("number"));return j;}());
       s.set("properties", std::move(props)); return s;
     }()},
+    {"forget_dir", "Remove all indexed records under one absolute non-root directory, including subdirectories. Match exact case. Source files are untouched.", []{
+      Json s = Json::object(); s.set("type", Json::string("object"));
+      Json props = Json::object(); props.set("dir", schema_str());
+      Json required = Json::array(); required.arr.push_back(Json::string("dir"));
+      s.set("properties", std::move(props)); s.set("required", std::move(required));
+      s.set("additionalProperties", Json::boolean(false));
+      return s;
+    }()},
     {"search", "Full-text search the local index. Returns path, title and snippet ranked by score.", []{
       Json s = Json::object(); s.set("type", Json::string("object"));
       Json props = Json::object();
@@ -385,7 +443,7 @@ int main(int argc, char** argv) {
     {"stats", "Show index statistics.", []{Json s=Json::object();s.set("type",Json::string("object"));return s;}()}
   };
   std::map<std::string, ToolHandler> handlers = {
-    {"index_dir", tool_index}, {"search", tool_search}, {"stats", tool_stats}
+    {"index_dir", tool_index}, {"forget_dir", tool_forget}, {"search", tool_search}, {"stats", tool_stats}
   };
   return mcp_serve("pocket-search", "1.0", tools, handlers);
 }

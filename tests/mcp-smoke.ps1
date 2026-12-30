@@ -37,7 +37,7 @@ if ($lines.Count -ne 4) { throw "Expected 4 responses, got $($lines.Count). stde
 $r1 = $lines[0] | ConvertFrom-Json
 if ($r1.result.serverInfo.name -ne 'pocket-search') { throw 'initialize failed' }
 $r2 = $lines[1] | ConvertFrom-Json
-if ($r2.result.tools.Count -ne 3) { throw 'tools/list failed' }
+if ($r2.result.tools.Count -ne 4 -or $r2.result.tools.name -notcontains 'forget_dir') { throw 'tools/list failed' }
 $r4 = $lines[3] | ConvertFrom-Json
 $text = $r4.result.content[0].text
 if ($text -notmatch 'Core\.members\.txt') { throw "search failed: $text" }
