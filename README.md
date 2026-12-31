@@ -62,9 +62,15 @@ node .\generate-bundle.cjs "D:\本地工具\O'Brien Tools" "D:\搜索 索引"
 
 ## 二进制比较
 
-`compare_files` 返回实际长度 `sizeA`、`sizeB`。从偏移 0 开始，`scannedBytes` 为较长文件长度与 `maxBytes`（默认 1048576）中的较小值。窗口内仅一方存在的字节按差异计数。仅窗口内的差异计入 `diffBytes`，窗口内无差异时 `firstDiffOffset` 为 -1。
+`compare_files` 可用 `offset` 指定两个文件共同的起始字节，默认 0。`maxBytes` 默认 1048576。两者使用 0 到 9007199254740991 的整数。起点不能超过较长文件的长度，恰好等于该长度时窗口为空。旧调用仍支持 `limit` 别名和十进制整数字符串形式的上限。
 
-只有 `complete=true` 且无差异时 `identical` 才为 true。若 `complete=false`、两文件等长且前缀相同，文件整体是否相同仍未知。比较时请保持文件不变。`find_strings` 默认最多返回 100 条，`maxResults=0` 返回空数组。
+例如 `{"pathA":"a.bin","pathB":"b.bin","offset":1048576,"maxBytes":4096}` 从第二个 MiB 开始，最多比较 4096 字节。
+
+- `sizeA`、`sizeB` 为实际文件长度。窗口从 `startOffset` 开始，到 `endOffsetExclusive` 之前结束，长度为 `scannedBytes`。窗口内仅一方存在的字节也计入 `diffBytes`。`firstDiffOffset` 是窗口内首个差异的绝对位置，无差异时为 -1。
+- `complete` 表示覆盖两个完整文件。仅完整匹配时 `identical=true`，`comparison` 为 `identical`。长度不同或窗口内发现差异时为 `different`。等长且只比对了相同的局部内容时为 `unknown`，即使已比较到文件末尾也无法确认整体相同。
+- 比较时请保持文件不变。定位或读取失败、检测到长度或修改时间变化时会报错，无法保证发现所有并发改写。
+
+`find_strings` 默认最多返回 100 条，`maxResults=0` 返回空数组。
 
 ## 文本转换
 

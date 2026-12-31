@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
+#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -188,22 +190,49 @@ Json tool_compare_files(const Json& args) {
   try {
     const std::string pathA = arg_str(args, {"pathA", "fileA", "a", "path1", "file"});
     const std::string pathB = arg_str(args, {"pathB", "fileB", "b", "path2"});
-    const size_t maxBytes = to_size(arg_num(args, {"maxBytes", "limit"}, 1048576.0),
-                                    0, std::numeric_limits<size_t>::max(), 1048576);
+    // The shared JSON parser stores numbers as doubles. Reject unsafe offsets
+    // before converting, and preserve legacy decimal strings for maxBytes/limit.
+    constexpr uintmax_t safe = 9007199254740991ULL;
+    auto count = [&](const Json& value, bool allowString, uintmax_t& out) {
+      if (allowString && value.type == Json::Type::String) {
+        const auto* end = value.str.data() + value.str.size();
+        auto parsed = std::from_chars(value.str.data(), end, out);
+        return parsed.ec == std::errc{} && parsed.ptr == end && out <= safe;
+      }
+      const auto n = value.as_number(-1);
+      if (!(n >= 0 && n <= safe && n == std::floor(n))) return false;
+      out = static_cast<uintmax_t>(n);
+      return true;
+    };
+    uintmax_t offset = 0, maxBytes = 1048576;
+    if (args.has("offset") && !count(args.at("offset"), false, offset))
+      return tool_result_text("Error: offset must be a nonnegative safe integer", true);
+    const char* limitKey = args.has("maxBytes") ? "maxBytes" : "limit";
+    if (args.has(limitKey) && !count(args.at(limitKey), true, maxBytes))
+      return tool_result_text("Error: maxBytes must be a nonnegative safe integer", true);
 
     namespace fs = std::filesystem;
     if (!fs::is_regular_file(pathA) || !fs::is_regular_file(pathB))
       return tool_result_text("Error: expected two regular files", true);
+    const auto timeA = fs::last_write_time(pathA), timeB = fs::last_write_time(pathB);
     std::ifstream a(pathA, std::ios::binary), b(pathB, std::ios::binary);
     if (!a || !b) return tool_result_text("Error: cannot open files", true);
     const auto sizeA = fs::file_size(pathA), sizeB = fs::file_size(pathB);
     const auto longest = std::max(sizeA, sizeB);
-    const auto scanLen = std::min<uintmax_t>(longest, maxBytes);
-    const auto shared = std::min({sizeA, sizeB, scanLen});
+    if (offset > longest || offset > std::numeric_limits<std::streamoff>::max())
+      return tool_result_text("Error: offset outside file range", true);
+    const auto scanLen = std::min(longest - offset, maxBytes);
+    const auto end = offset + scanLen; // bounded by longest
+    const auto sharedEnd = std::max(offset, std::min({sizeA, sizeB, end}));
+    if (offset && offset < sharedEnd) {
+      auto start = static_cast<std::streamoff>(offset);
+      if (!a.seekg(start, std::ios::beg) || !b.seekg(start, std::ios::beg))
+        return tool_result_text("Error: cannot seek to offset", true);
+    }
     std::array<char, 65536> left, right;
-    uintmax_t firstDiff = scanLen, diffBytes = 0;
-    for (uintmax_t pos = 0; pos < shared;) {
-      const size_t n = std::min<uintmax_t>(left.size(), shared - pos);
+    uintmax_t firstDiff = end, diffBytes = 0;
+    for (uintmax_t pos = offset; pos < sharedEnd;) {
+      const size_t n = std::min<uintmax_t>(left.size(), sharedEnd - pos);
       if (!a.read(left.data(), n) || !b.read(right.data(), n))
         return tool_result_text("Error: incomplete file read", true);
       for (size_t i = 0; i < n; ++i) {
@@ -214,18 +243,24 @@ Json tool_compare_files(const Json& args) {
       pos += n;
     }
     // Unpaired offsets inside the window differ by length alone.
-    if (shared < scanLen) {
-      if (!diffBytes) firstDiff = shared;
-      diffBytes += scanLen - shared;
+    if (sharedEnd < end) {
+      if (!diffBytes) firstDiff = sharedEnd;
+      diffBytes += end - sharedEnd;
     }
-    if (fs::file_size(pathA) != sizeA || fs::file_size(pathB) != sizeB)
-      return tool_result_text("Error: file size changed during comparison", true);
+    if (fs::file_size(pathA) != sizeA || fs::file_size(pathB) != sizeB ||
+        fs::last_write_time(pathA) != timeA || fs::last_write_time(pathB) != timeB)
+      return tool_result_text("Error: file changed during comparison", true);
 
-    const bool complete = scanLen == longest;
+    const bool complete = offset == 0 && end == longest;
+    const char* comparison = sizeA != sizeB || diffBytes ? "different" :
+                             complete ? "identical" : "unknown";
     // Json::number uses six significant digits. Keep byte counts exact.
     return tool_result_text(
         "{\"sizeA\":" + std::to_string(sizeA) +
         ",\"sizeB\":" + std::to_string(sizeB) +
+        ",\"startOffset\":" + std::to_string(offset) +
+        ",\"endOffsetExclusive\":" + std::to_string(end) +
+        ",\"comparison\":\"" + comparison + "\"" +
         ",\"firstDiffOffset\":" + (diffBytes ? std::to_string(firstDiff) : "-1") +
         ",\"diffBytes\":" + std::to_string(diffBytes) +
         ",\"scannedBytes\":" + std::to_string(scanLen) +
@@ -251,6 +286,13 @@ Json num_prop(const char* desc) {
   Json s = Json::object();
   s.set("type", Json::string("number"));
   s.set("description", Json::string(desc));
+  return s;
+}
+
+Json byte_count_prop(const char* desc) {
+  auto s = num_prop(desc);
+  s.set("type", Json::string("integer"));
+  s.set("minimum", Json::number(0));
   return s;
 }
 
@@ -284,11 +326,12 @@ int main(int, char**) {
         {"maxResults", num_prop("Maximum number of matches, default 100. Zero returns no matches.")}},
        {"path", "substring"})},
     {"compare_files",
-     "Compare up to maxBytes. Differences refer to scannedBytes only. identical is true only for a complete match. Check complete before interpreting a matching prefix.",
+     "Compare [startOffset, endOffsetExclusive) from offset. firstDiffOffset is absolute or -1. comparison is identical, different or unknown for an inconclusive window.",
      schema_object(
        {{"pathA", str_prop("Path of the first file.")},
         {"pathB", str_prop("Path of the second file.")},
-        {"maxBytes", num_prop("Maximum number of bytes to scan, default 1048576 (1 MB).")}},
+        {"offset", byte_count_prop("Starting byte, default 0. Must not exceed the longer file size or 9007199254740991.")},
+        {"maxBytes", byte_count_prop("Maximum number of bytes to scan, default 1048576 (1 MB).")}},
        {"pathA", "pathB"})}
   };
 
