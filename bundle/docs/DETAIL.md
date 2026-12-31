@@ -15,7 +15,7 @@
 
 - `inspect_file`：魔数识别文件类型 + ASCII 字符串抽样
 - `find_strings`：按子串过滤二进制中的字符串（带偏移）
-- `compare_files`：比较两个文件的字节差异
+- `compare_files`：从可选的 `offset` 开始比较最多 `maxBytes` 字节，首个差异使用绝对偏移。局部匹配且等长时 `comparison` 为 `unknown`。
 
 适合分析游戏 dll、存档、未知二进制文件。
 
